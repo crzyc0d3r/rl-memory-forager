@@ -12,73 +12,76 @@ Hierarchical chunk-trace-episode memory store paired with a multi-turn foraging 
 Long-horizon conversational agents degrade in two complementary ways when recalling facts across extended multi-session dialogues:
 
 1. **Destructive summarization vs. boundary fragmentation**: Eagerly summarizing dialogue history discards low-salience identifiers, ports, and relational links that later become retrieval-critical, whereas naive fixed-window chunking severs cross-utterance anaphora (`"Its..."`, `"It..."`) across chunk boundaries.
-2. **Single-turn fixed-depth RAG & sparse terminal rewards**: A single retrieval pass cannot dynamically expand search depth to match 2-hop or 3-hop relational chains, while terminal-only answer F1 fails to penalize redundant queries ($\Delta_t = \emptyset$), discourage zero-search abstention ($n_s = 0$), or credit intermediate working-memory consolidation (`<memory>`).
+2. **Single-turn fixed-depth RAG & sparse terminal rewards**: A single retrieval pass cannot dynamically expand search depth to match 2-hop or 3-hop relational chains, while terminal-only answer F1 fails to penalize redundant queries ($`\Delta_j = \emptyset`$), discourage zero-search abstention ($`n_s = 0`$), or credit intermediate working-memory consolidation (`<memory>`).
 
-`rl-memory-forager` implements a zero-dependency Python reference system combining a three-tier provenance-linked episodic memory store $\mathcal{M}$ with a Group-Relative Policy Optimization (GRPO) multi-turn foraging agent.
+`rl-memory-forager` implements a zero-dependency Python reference system combining a three-tier provenance-linked episodic memory store $`\mathcal{M}`$ with a Group-Relative Policy Optimization (GRPO) multi-turn foraging agent.
 
 ---
 
 ## Mathematical Formulation
 
-### 1. Three-Tier Episodic Memory $\mathcal{M} = (\mathcal{M}_{\text{chunk}}, \mathcal{M}_{\text{trace}}, \mathcal{M}_{\text{episode}})$
+### 1. Three-Tier Episodic Memory
 
-Given an ordered dialogue stream of utterances $(u_0, u_1, \dots, u_{T-1})$:
+The store $`\mathcal{M} = (\mathcal{M}_{\mathrm{chunk}}, \mathcal{M}_{\mathrm{trace}}, \mathcal{M}_{\mathrm{episode}})`$ organizes an ordered dialogue $`(u_0, u_1, \dots, u_{T-1})`$ into three tiers.
 
-- **Chunk Tier ($\mathcal{M}_{\text{chunk}}$)**: Dialogue turns are segmented into utterance- or token-budget-$B$ chunks $c_0, c_1, \dots, c_{K-1}$. For every $i \ge 1$, the final utterance of $c_{i-1}$ is duplicated as the leading boundary utterance of $c_i$:
-  $$c_i[0] = c_{i-1}[|c_{i-1}| - 1]$$
-  preserving cross-chunk pronoun co-reference during fact extraction.
-- **Atomic Trace Tier ($\mathcal{M}_{\text{trace}}$)**: Self-contained factual propositions $d_{i,j}$ are extracted from each chunk $c_i$ with an explicit provenance pointer:
-  $$\text{link}(d_{i,j}) = c_i$$
-- **Clustered Episode Tier ($\mathcal{M}_{\text{episode}}$)**: Traces are embedded via a local hybrid TF-IDF / Okapi BM25 + deterministic BLAKE2b signed feature-hashing vectorizer. Cross-chunk trace clusters whose average pairwise cosine similarity satisfies $\cos(d_a, d_b) \ge \rho$ are synthesized into episode summaries $e_k \in \mathcal{M}_{\text{episode}}$ retaining full provenance links to both constituent traces and source chunks.
+**Chunk Tier ($`\mathcal{M}_{\mathrm{chunk}}`$)**: The store groups turns into chunks $`c_0, c_1, \dots, c_{K-1}`$ using an utterance or token budget $`B`$. By default, each chunk after the first repeats the last utterance of the previous chunk to preserve context for pronouns.
 
-### 2. Structured Foraging Action Space & Trajectory Reward $R$
+```math
+c_i[0] = c_{i-1}[|c_{i-1}| - 1], \qquad 1 \le i < K.
+```
 
-At turn $t$, the policy $\pi_\theta(a_t \mid s_t)$ acts over the structured tag space $\{\texttt{<search>}, \texttt{<memory>}, \texttt{<answer>}\}$:
+**Atomic Trace Tier ($`\mathcal{M}_{\mathrm{trace}}`$)**: Each factual proposition $`d_{i,j}`$ points to its source chunk $`c_i`$ through $`\mathrm{link}(d_{i,j}) = c_i`$.
 
-- $\texttt{<search>}$ queries $\mathcal{M}_{\text{trace}}$ and/or $\mathcal{M}_{\text{episode}}$, grounds hits to $\mathcal{M}_{\text{chunk}}$ via $\text{link}(d_{i,j}) = c_i$, updates cumulative evidence $E_t = E_{t-1} \cup R_t$, and records marginal gain $\Delta_t = E_t \setminus E_{t-1}$.
-- $\texttt{<memory>}$ filters and consolidates chain-connected propositions into working memory notes while promoting newly discovered bridge entities for subsequent hops.
-- $\texttt{<answer>}$ synthesizes the concise terminal prediction $\hat{a}$ and ends the trajectory.
+**Clustered Episode Tier ($`\mathcal{M}_{\mathrm{episode}}`$)**: The store compares traces using a hybrid similarity $`s`$ based on TF-IDF and BLAKE2b feature-hash cosines. It merges the closest clusters $`A`$ and $`C`$ while their average similarity meets the threshold $`\rho`$. Clusters spanning at least two chunks become summaries $`e_k`$ with links to the original traces and chunks.
 
-A completed trajectory with $n_s$ search steps is scored by:
+```math
+\frac{1}{|A|\,|C|}\sum_{a \in A}\sum_{b \in C} s(d_a, d_b) \ge \rho.
+```
 
-$$R = R_{\text{Ans}} - \lambda_1 \cdot \mathbb{I}[n_s = 0] - \lambda_2 \sum_{t=1}^{n_s} \mathbb{I}[\Delta_t = \emptyset]$$
+### 2. Structured Foraging Action Space & Trajectory Reward
 
-where terminal and consolidation credit $R_{\text{Ans}}$ is defined via exact token-F1 ($R_{\text{F1}}$) with working-memory fallback ($\lambda_3 > 0$):
+At turn $`t`$, the policy $`\pi_\theta(a_t \mid s_t)`$ chooses one of three actions.
 
-$$R_{\text{Ans}} = \begin{cases} R_{\text{F1}}(\hat{a}, a^*) & \text{if } R_{\text{F1}}(\hat{a}, a^*) > 0 \\ \lambda_3 \cdot \mathbb{I}[a^* \subseteq \mathcal{M}_{\text{work}}] & \text{if } R_{\text{F1}}(\hat{a}, a^*) = 0 \end{cases}$$
+- `<search>` queries the trace or episode tier, or both, and links hits to source chunks. For search $`j`$ with result IDs $`H_j`$, cumulative evidence is $`E_j = E_{j-1} \cup H_j`$ and new evidence is $`\Delta_j = E_j \setminus E_{j-1}`$.
+- `<memory>` filters and consolidates chain-connected propositions into working memory notes while promoting newly discovered bridge entities for subsequent hops.
+- `<answer>` synthesizes the concise terminal prediction $`\hat{a}`$ and ends the trajectory.
+
+The reward for a trajectory with $`n_s`$ searches penalizes both skipping search and repeating searches that yield no new evidence.
+
+```math
+R = R_{\mathrm{Ans}} - \lambda_1 \mathbb{I}[n_s = 0]
+  - \lambda_2 \sum_{j=1}^{n_s} \mathbb{I}[\Delta_j = \emptyset].
+```
+
+The answer earns its token F1 score $`R_{\mathrm{F1}}`$ when positive. Otherwise it earns a consolidation bonus if the notes contain every normalized token in the nonempty reference answer, including repeated occurrences. The indicator $`R_{\mathrm{Mem}}`$ equals one when that condition holds and zero otherwise.
+
+```math
+R_{\mathrm{Ans}} =
+\begin{cases}
+R_{\mathrm{F1}} & \text{if } R_{\mathrm{F1}} > 0, \\[4pt]
+\lambda_3 R_{\mathrm{Mem}} & \text{if } R_{\mathrm{F1}} = 0.
+\end{cases}
+```
 
 ### 3. Group-Relative Policy Optimization (GRPO)
 
-For each training prompt $q_i$, a group of $G$ trajectories $\{\tau_{i,1}, \dots, \tau_{i,G}\} \sim \pi_{\theta_{\text{old}}}(\cdot \mid q_i)$ is sampled and normalized into group-relative advantages:
+For each training prompt $`q_i`$, the trainer samples $`G`$ trajectories from $`\pi_{\theta_{\mathrm{old}}}(\cdot \mid q_i)`$. It uses the group mean $`\mu_i`$ and population standard deviation $`\sigma_i`$ of the rewards to compute each advantage.
 
-$$\hat{A}_{i,g} = \frac{R(\tau_{i,g}) - \mu_i}{\sigma_i + \epsilon}$$
+```math
+\hat{A}_{i,g} =
+\begin{cases}
+\frac{R(\tau_{i,g}) - \mu_i}{\sigma_i + 10^{-6}} & \text{if } \sigma_i > 10^{-8}, \\[4pt]
+0 & \text{otherwise}.
+\end{cases}
+```
 
-Policy weights $\theta$ (covering both the high-level $\{\texttt{<search>}, \texttt{<memory>}, \texttt{<answer>}\}$ head and the bridge-entity query-reformulation head) are updated via clipped importance-sampling surrogate ascent regularized by $\beta_{\text{KL}} D_{\text{KL}}(\pi_\theta \,\|\, \pi_{\text{ref}})$.
+The trainer updates the policy weights $`\theta`$ for action selection and bridge-entity query reformulation using a clipped importance-sampling objective with KL penalty $`\beta_{\mathrm{KL}} D_{\mathrm{KL}}(\pi_\theta \,\Vert\, \pi_{\mathrm{ref}})`$.
 
 ---
 
 ## Architecture Diagram
 
-```mermaid
-flowchart TD
-    D["Dialogue Stream (u_0 ... u_T)"] --> C["M_chunk: Budget-B Chunks c_i (Boundary Utterance Duplicated)"]
-    C -->|"Anaphora-Resolved Extraction + link(d_ij) = c_i"| T["M_trace: Atomic Factual Propositions d_ij"]
-    T -->|"Hybrid TF-IDF + Dense Hash Cosine >= rho"| E["M_episode: Cross-Chunk Summarized Episodes"]
-
-    Q["Multi-Hop User Query q"] --> ENV["ForagingEnvironment State s_t (E_t, Bridges, Working Memory)"]
-    ENV --> POL["Parameterized ActionPolicy pi_theta(a_t | s_t)"]
-
-    POL -->|"<search>"| S["Query M_trace & M_episode + Ground to M_chunk"]
-    S -->|"Update E_t and Delta_t = E_t \\ E_{t-1}"| ENV
-
-    POL -->|"<memory>"| M["Consolidate Chain-Verified Facts & Unlock Bridge Entities"]
-    M --> ENV
-
-    POL -->|"<answer>"| A["Terminal Answer Prediction"]
-    A --> REW["Trajectory Reward R: R_F1 / lambda_3 Mem Bonus - lambda_1 Abstain - lambda_2 Redundancy"]
-    REW -->|"Group-Normalized Advantage A_hat + KL Penalty"| GRPO["GRPO Policy Updater"]
-    GRPO -->|"Updated Weights theta"| POL
-```
+![The agent searches linked memory, consolidates facts and answers multi-hop queries. Group rewards update its policy.](docs/architecture.svg)
 
 ---
 
@@ -87,15 +90,15 @@ flowchart TD
 | File | Responsibility |
 | :--- | :--- |
 | `rl_memory_forager/__init__.py` | Public package exports across memory tiers, foraging environment, rewards, adapter, and GRPO trainer. |
-| `rl_memory_forager/memory.py` | `HierarchicalMemoryStore` ($\mathcal{M}_{\text{chunk}}, \mathcal{M}_{\text{trace}}, \mathcal{M}_{\text{episode}}$), boundary utterance duplication, provenance `link(d_{i,j}) = c_i`, and `HybridVectorizer` (TF-IDF, BM25, BLAKE2b dense feature hashing). |
-| `rl_memory_forager/forager.py` | Stateful `ForagingEnvironment`, structured `<search>` / `<memory>` / `<answer>` tag parser, cumulative evidence tracker $E_t$ and $\Delta_t$, parameterized `ActionPolicy`, and single-turn RAG baseline. |
-| `rl_memory_forager/rewards.py` | Exact token-F1 scorer (`exact_token_f1`), working-memory consolidation indicator (`R_Mem`), abstention penalty ($\lambda_1$), and marginal-gain redundancy penalty ($\lambda_2$). |
+| `rl_memory_forager/memory.py` | `HierarchicalMemoryStore` ($`\mathcal{M}_{\text{chunk}}, \mathcal{M}_{\text{trace}}, \mathcal{M}_{\text{episode}}`$), boundary utterance duplication, provenance `link(d_{i,j}) = c_i`, and `HybridVectorizer` (TF-IDF, BM25, BLAKE2b dense feature hashing). |
+| `rl_memory_forager/forager.py` | Stateful `ForagingEnvironment`, structured `<search>` / `<memory>` / `<answer>` tag parser, cumulative evidence tracker $`E_j`$ and $`\Delta_j`$, parameterized `ActionPolicy`, and single-turn RAG baseline. |
+| `rl_memory_forager/rewards.py` | Exact token-F1 scorer (`exact_token_f1`), working-memory consolidation indicator (`R_Mem`), abstention penalty ($`\lambda_1`$), and marginal-gain redundancy penalty ($`\lambda_2`$). |
 | `rl_memory_forager/trainer.py` | `GRPOTrainer` (clipped surrogate objective + analytical KL gradients + Adam updates) and deterministic 1-hop, 2-hop, and 3-hop multi-session synthetic benchmark (`build_multihop_benchmark`). |
 | `rl_memory_forager/llm_adapter.py` | Optional `urllib.request` live HTTP adapter for `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` + `ANTHROPIC_MODEL`, with deterministic offline co-reference, summarization, and answer synthesis fallback. |
 | `rl_memory_forager/cli.py` | CLI benchmark runner comparing Single-Turn Fixed RAG, Untrained Policy, and GRPO Adaptive Forager across 1/2/3-hop held-out queries. |
 | `rl_memory_forager/__main__.py` | Module execution entrypoint (`python -m rl_memory_forager`). |
 | `tests/__init__.py` | Unit test package marker. |
-| `tests/test_forager.py` | End-to-end unit and benchmark test suite covering boundary co-reference preservation, $\lambda_2$ redundancy penalties, $\lambda_3$ consolidation bonus & $\lambda_1$ abstention penalty, and 1/2/3-hop GRPO adaptive depth. |
+| `tests/test_forager.py` | End-to-end unit and benchmark test suite covering boundary co-reference preservation, $`\lambda_2`$ redundancy penalties, $`\lambda_3`$ consolidation bonus & $`\lambda_1`$ abstention penalty, and 1/2/3-hop GRPO adaptive depth. |
 | `requirements.txt` | Runtime dependency manifest (Python 3.10+ standard library only; zero external packages required). |
 
 ---
