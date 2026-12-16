@@ -1,0 +1,1 @@
+# Zero external runtime dependencies: rl-memory-forager uses only the Python 3.10+ standard library.
