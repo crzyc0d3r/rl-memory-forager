@@ -90,9 +90,9 @@ The trainer updates the policy weights $`\theta`$ for action selection and bridg
 | File | Responsibility |
 | :--- | :--- |
 | `rl_memory_forager/__init__.py` | Public package exports across memory tiers, foraging environment, rewards, adapter, and GRPO trainer. |
-| `rl_memory_forager/memory.py` | `HierarchicalMemoryStore` ($`\mathcal{M}_{\text{chunk}}, \mathcal{M}_{\text{trace}}, \mathcal{M}_{\text{episode}}`$), boundary utterance duplication, provenance `link(d_{i,j}) = c_i`, and `HybridVectorizer` (TF-IDF, BM25, BLAKE2b dense feature hashing). |
+| `rl_memory_forager/memory.py` | `HierarchicalMemoryStore` ($`\mathcal{M}_{\text{chunk}}, \mathcal{M}_{\text{trace}}, \mathcal{M}_{\text{episode}}`$), boundary utterance duplication, provenance $`\mathrm{link}(d_{i,j}) = c_i`$, and `HybridVectorizer` (TF-IDF, BM25, BLAKE2b dense feature hashing). |
 | `rl_memory_forager/forager.py` | Stateful `ForagingEnvironment`, structured `<search>` / `<memory>` / `<answer>` tag parser, cumulative evidence tracker $`E_j`$ and $`\Delta_j`$, parameterized `ActionPolicy`, and single-turn RAG baseline. |
-| `rl_memory_forager/rewards.py` | Exact token-F1 scorer (`exact_token_f1`), working-memory consolidation indicator (`R_Mem`), abstention penalty ($`\lambda_1`$), and marginal-gain redundancy penalty ($`\lambda_2`$). |
+| `rl_memory_forager/rewards.py` | Exact token-F1 scorer (`exact_token_f1`), working-memory consolidation indicator ($`R_{\mathrm{Mem}}`$), abstention penalty ($`\lambda_1`$), and marginal-gain redundancy penalty ($`\lambda_2`$). |
 | `rl_memory_forager/trainer.py` | `GRPOTrainer` (clipped surrogate objective + analytical KL gradients + Adam updates) and deterministic 1-hop, 2-hop, and 3-hop multi-session synthetic benchmark (`build_multihop_benchmark`). |
 | `rl_memory_forager/llm_adapter.py` | Optional `urllib.request` live HTTP adapter for `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` + `ANTHROPIC_MODEL`, with deterministic offline co-reference, summarization, and answer synthesis fallback. |
 | `rl_memory_forager/cli.py` | CLI benchmark runner comparing Single-Turn Fixed RAG, Untrained Policy, and GRPO Adaptive Forager across 1/2/3-hop held-out queries. |
