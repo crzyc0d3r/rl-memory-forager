@@ -285,6 +285,7 @@ class TestHierarchicalMemoryAndForager(unittest.TestCase):
         parsed_s = ForagingAction.from_tag(s_act.to_tag())
         self.assertEqual(parsed_s.kind, ACTION_SEARCH)
         self.assertEqual(parsed_s.tier, "episode")
+        self.assertEqual(parsed_s.top_k, 4)
         self.assertEqual(parsed_s.content, "Vault-Quartz cipher")
 
         m_act = ForagingAction.from_tag("<memory>Vault-Quartz enforces Salsa20-Poly1305.</memory>")

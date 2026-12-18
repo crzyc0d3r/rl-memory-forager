@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from typing import Sequence
 
@@ -45,6 +46,26 @@ def _format_metrics_table(evaluations: Sequence[EvaluationMetrics]) -> str:
     return "\n".join(lines)
 
 
+def _positive_int(raw: str) -> int:
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected integer, got {raw!r}") from exc
+    if val < 1:
+        raise argparse.ArgumentTypeError(f"Expected integer >= 1, got {val}")
+    return val
+
+
+def _unit_interval_float(raw: str) -> float:
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected float, got {raw!r}") from exc
+    if not math.isfinite(val) or not (0.0 < val <= 1.0):
+        raise argparse.ArgumentTypeError(f"Expected finite float in (0, 1], got {raw!r}")
+    return val
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rl_memory_forager",
@@ -53,10 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
             "compare fixed single-turn RAG vs GRPO-trained multi-turn foraging."
         ),
     )
-    parser.add_argument("--iterations", type=int, default=30, help="Outer GRPO training iterations.")
-    parser.add_argument("--group-size", type=int, default=12, help="Sampled trajectories per prompt group.")
-    parser.add_argument("--chunk-budget", type=int, default=4, help="Utterance budget B per chunk c_i.")
-    parser.add_argument("--rho", type=float, default=0.30, help="Cosine threshold rho for M_episode clustering.")
+    parser.add_argument("--iterations", type=_positive_int, default=30, help="Outer GRPO training iterations (>= 1).")
+    parser.add_argument("--group-size", type=_positive_int, default=12, help="Sampled trajectories per prompt group (>= 1).")
+    parser.add_argument("--chunk-budget", type=_positive_int, default=4, help="Utterance budget B per chunk c_i (>= 1).")
+    parser.add_argument("--rho", type=_unit_interval_float, default=0.30, help="Cosine threshold rho in (0, 1] for M_episode clustering.")
     parser.add_argument("--seed", type=int, default=42, help="Deterministic random seed.")
     parser.add_argument(
         "--live-llm",
