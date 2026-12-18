@@ -88,6 +88,39 @@ class GRPOConfig:
     max_turns: int = 9
     seed: int = 42
 
+    def __post_init__(self) -> None:
+        for name, min_val in (
+            ("group_size", 1),
+            ("iterations", 1),
+            ("inner_epochs", 1),
+            ("max_turns", 2),
+        ):
+            val = getattr(self, name)
+            if isinstance(val, bool) or not isinstance(val, int):
+                raise TypeError(f"{name} must be an int, got {type(val).__name__}")
+            if val < min_val:
+                raise ValueError(f"{name} must be >= {min_val}, got {val}")
+        if isinstance(self.seed, bool) or not isinstance(self.seed, int):
+            raise TypeError(f"seed must be an int, got {type(self.seed).__name__}")
+        for name, positive_strict, max_val in (
+            ("learning_rate", True, 100.0),
+            ("clip_eps", True, 1.0),
+            ("kl_beta", False, 1e4),
+            ("temperature", True, 1e4),
+        ):
+            val = getattr(self, name)
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise TypeError(f"{name} must be a real number, got {type(val).__name__}")
+            fval = float(val)
+            if not math.isfinite(fval):
+                raise ValueError(f"{name} must be finite, got {val!r}")
+            if positive_strict and fval <= 0.0:
+                raise ValueError(f"{name} must be > 0.0, got {fval}")
+            if not positive_strict and fval < 0.0:
+                raise ValueError(f"{name} must be >= 0.0, got {fval}")
+            if fval > max_val:
+                raise ValueError(f"{name} must be <= {max_val}, got {fval}")
+
 
 @dataclasses.dataclass(frozen=True)
 class TrainingIterationStats:
@@ -114,7 +147,7 @@ _ECOSYSTEM_SPECS: tuple[tuple[str, str, str, str, str, str], ...] = (
     ("Service-Vega", "ap-east-5", "Vault-Quartz", "Salsa20-Poly1305", "Node-Mimas", "9512"),
     ("Service-Kronos", "us-central-7", "Vault-Sapphire", "XChaCha20-GCM", "Node-Enceladus", "8640"),
     ("Service-Solis", "me-south-3", "Vault-Onyx", "Threefish-512", "Node-Iapetus", "7490"),
-    ("Service-Aegis", "af-south-2", "Vault-Beryl", "KUZNYECHIK-CTR", "Node- Oberon".replace(" ", ""), "9275"),
+    ("Service-Aegis", "af-south-2", "Vault-Beryl", "KUZNYECHIK-CTR", "Node-Oberon", "9275"),
 )
 
 

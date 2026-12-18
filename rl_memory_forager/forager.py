@@ -27,6 +27,7 @@ ACTION_SEARCH = "search"
 ACTION_MEMORY = "memory"
 ACTION_ANSWER = "answer"
 ACTION_ORDER: tuple[str, str, str] = (ACTION_SEARCH, ACTION_MEMORY, ACTION_ANSWER)
+VALID_SEARCH_TIERS: frozenset[str] = frozenset({"trace", "episode", "both"})
 
 TAG_PATTERN = re.compile(
     r"<(?P<kind>search|memory|answer)(?P<attrs>[^>]*)>(?P<content>.*?)</(?P=kind)>",
@@ -34,14 +35,33 @@ TAG_PATTERN = re.compile(
 )
 TIER_ATTR_PATTERN = re.compile(r'tier\s*=\s*["\']?(trace|episode|both)["\']?', re.IGNORECASE)
 TOPK_ATTR_PATTERN = re.compile(r'top_k\s*=\s*["\']?(\d+)["\']?', re.IGNORECASE)
+_ANY_TIER_ATTR_KEY = re.compile(r"\btier\s*=", re.IGNORECASE)
+_ANY_TOPK_ATTR_KEY = re.compile(r"\btop_k\s*=", re.IGNORECASE)
+_RAW_TIER_ATTR_PATTERN = re.compile(
+    r'\btier\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
+    re.IGNORECASE,
+)
+_RAW_TOPK_ATTR_PATTERN = re.compile(
+    r'\btop_k\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
+    re.IGNORECASE,
+)
 
 
 def _softmax(logits: Sequence[float], temperature: float = 1.0) -> list[float]:
+    if not logits:
+        raise ValueError("logits must not be empty")
     inv_t = 1.0 / max(1e-6, temperature)
-    scaled = [z * inv_t for z in logits]
+    scaled: list[float] = []
+    for z in logits:
+        if math.isnan(z):
+            raise ValueError("logits must not contain NaN")
+        val = z * inv_t
+        if math.isinf(val):
+            val = 1e6 if val > 0.0 else -1e6
+        scaled.append(val)
     m = max(scaled)
-    exps = [math.exp(z - m) for z in scaled]
-    total = sum(exps)
+    exps = [math.exp(max(-700.0, min(0.0, z - m))) for z in scaled]
+    total = math.fsum(exps)
     return [e / total for e in exps]
 
 
@@ -58,9 +78,26 @@ class ForagingAction:
     def __post_init__(self) -> None:
         if self.kind not in ACTION_ORDER:
             raise ValueError(f"Unsupported action kind: {self.kind!r}")
+        if not isinstance(self.content, str):
+            raise TypeError(f"content must be a str, got {type(self.content).__name__}")
+        if isinstance(self.query_mode, bool) or not isinstance(self.query_mode, int):
+            raise TypeError(f"query_mode must be an int, got {type(self.query_mode).__name__}")
+        if self.query_mode not in (0, 1, 2):
+            raise ValueError(f"query_mode must be 0, 1, or 2, got {self.query_mode}")
+        if not isinstance(self.tier, str) or self.tier not in VALID_SEARCH_TIERS:
+            raise ValueError(
+                f"Unsupported search tier: {self.tier!r}; "
+                f"expected one of 'trace', 'episode', 'both'"
+            )
+        if isinstance(self.top_k, bool) or not isinstance(self.top_k, int):
+            raise TypeError(f"top_k must be an int, got {type(self.top_k).__name__}")
+        if self.top_k < 1:
+            raise ValueError(f"top_k must be >= 1, got {self.top_k}")
 
     def to_tag(self) -> str:
         if self.kind == ACTION_SEARCH:
+            if self.top_k != 3:
+                return f'<search tier="{self.tier}" top_k="{self.top_k}">{self.content}</search>'
             return f'<search tier="{self.tier}">{self.content}</search>'
         if self.kind == ACTION_MEMORY:
             return f"<memory>{self.content}</memory>"
@@ -68,6 +105,8 @@ class ForagingAction:
 
     @classmethod
     def from_tag(cls, raw_tag: str) -> "ForagingAction":
+        if not isinstance(raw_tag, str):
+            raise TypeError(f"raw_tag must be a str, got {type(raw_tag).__name__}")
         match = TAG_PATTERN.search(raw_tag.strip())
         if not match:
             raise ValueError(f"Could not parse structured foraging tag from: {raw_tag!r}")
@@ -77,12 +116,21 @@ class ForagingAction:
 
         tier = "both"
         top_k = 3
-        tier_match = TIER_ATTR_PATTERN.search(attrs)
-        if tier_match:
-            tier = tier_match.group(1).lower()
-        topk_match = TOPK_ATTR_PATTERN.search(attrs)
-        if topk_match:
-            top_k = max(1, int(topk_match.group(1)))
+        if _ANY_TIER_ATTR_KEY.search(attrs):
+            tier_match = _RAW_TIER_ATTR_PATTERN.search(attrs)
+            if not tier_match:
+                raise ValueError(f"Malformed tier attribute in foraging tag: {raw_tag!r}")
+            raw_tier = next(g for g in tier_match.groups() if g is not None)
+            tier = raw_tier.strip().lower()
+        if _ANY_TOPK_ATTR_KEY.search(attrs):
+            topk_match = _RAW_TOPK_ATTR_PATTERN.search(attrs)
+            if not topk_match:
+                raise ValueError(f"Malformed top_k attribute in foraging tag: {raw_tag!r}")
+            raw_topk = next(g for g in topk_match.groups() if g is not None).strip()
+            try:
+                top_k = int(raw_topk)
+            except ValueError as exc:
+                raise ValueError(f"Invalid top_k attribute value: {raw_topk!r}") from exc
 
         return cls(kind=kind, content=content, tier=tier, top_k=top_k)
 

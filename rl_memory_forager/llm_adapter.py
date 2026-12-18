@@ -682,11 +682,11 @@ class LLMAdapter:
         # Split sources into atomic propositions while tracking chronological order
         clauses: list[str] = []
         for entry in sources:
-             cleaned_entry = re.sub(r"^Episode\s*\[[^\]]*\]\s*:\s*", "", entry.strip())
-             for part in re.split(r"\s*\|\s*|\n+|;\s+", cleaned_entry):
-                 part_str = part.strip()
-                 if part_str:
-                     clauses.append(part_str)
+            cleaned_entry = re.sub(r"^Episode\s*\[[^\]]*\]\s*:\s*", "", entry.strip())
+            for part in re.split(r"\s*\|\s*|\n+|;\s+", cleaned_entry):
+                part_str = part.strip()
+                if part_str:
+                    clauses.append(part_str)
 
         if not clauses:
             return "unknown"

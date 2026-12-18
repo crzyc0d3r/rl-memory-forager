@@ -258,7 +258,7 @@ class HybridVectorizer:
         tf_counter = self.doc_term_freqs[doc_idx]
         doc_len = self.doc_lengths[doc_idx]
         score = 0.0
-        for term in set(query_features):
+        for term in dict.fromkeys(query_features):
             tf = tf_counter.get(term, 0)
             if tf == 0:
                 continue
@@ -273,7 +273,7 @@ class HybridVectorizer:
             return []
         cached = self._query_cache.get(query)
         if cached is not None:
-            return cached
+            return list(cached)
         q_feats = self.extract_features(query)
         q_tfidf = self.tfidf_vector_from_counts(Counter(q_feats))
         q_dense = self.dense_hash_vector(query)
@@ -292,7 +292,7 @@ class HybridVectorizer:
             else:
                 scores.append(0.50 * norm_bm25 + 0.38 * s_cos + 0.12 * d_cos)
         if len(self._query_cache) < 4096:
-            self._query_cache[query] = scores
+            self._query_cache[query] = list(scores)
         return scores
 
 
